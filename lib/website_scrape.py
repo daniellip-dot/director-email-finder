@@ -93,45 +93,38 @@ def _local_matches_director(local, first, last):
 
 
 def find_director_email(first, last, domain):
-    """Return {email, confidence, source_path} or None."""
+    """Return {email, confidence, source_path} or None.
+
+    Only two outcomes:
+      HIGH — local-part matches the director's name (on the company domain)
+      LOW  — generic inbox on the company domain (fallback only)
+    Any other email (e.g. a different person's name near the director) is dropped.
+    """
     d = _normalize_domain(domain)
     pages = _collect_pages(d)
     if not pages:
         return None
 
     combined = "\n\n".join(txt for _, txt in pages)
-    combined_lower = combined.lower()
-
-    # Priority 1: email within 100 chars of director first or last name
-    for name in (f"{first} {last}", first, last):
-        near = _emails_near_name(combined, name, window=100)
-        # prefer emails on the company domain
-        on_domain = [e for e in near if e.lower().endswith("@" + d) or d in e.lower()]
-        if on_domain:
-            return {"email": on_domain[0], "confidence": "HIGH",
-                    "source_path": pages[0][0]}
-        if near:
-            return {"email": near[0], "confidence": "MEDIUM",
-                    "source_path": pages[0][0]}
-
-    # Priority 2: any email on the domain whose local-part looks like the director
     all_emails = EMAIL_RE.findall(combined)
-    for em in all_emails:
-        if "@" not in em:
-            continue
-        local, _, emdom = em.partition("@")
-        if d not in emdom.lower():
-            continue
+
+    def _on_domain(em):
+        _, _, emdom = em.partition("@")
+        return d in emdom.lower()
+
+    on_domain_emails = [e for e in all_emails if _on_domain(e)]
+
+    # Priority 1 (HIGH): on-domain email whose local-part matches the director
+    for em in on_domain_emails:
+        local = em.split("@", 1)[0]
         if _local_matches_director(local, first, last):
-            return {"email": em, "confidence": "MEDIUM",
+            return {"email": em, "confidence": "HIGH",
                     "source_path": pages[0][0]}
 
-    # Priority 3: generic inbox on domain
-    for em in all_emails:
-        local, _, emdom = em.partition("@")
-        if d not in emdom.lower():
-            continue
-        if local.lower() in GENERIC_LOCALS:
+    # Priority 2 (LOW fallback): generic inbox on domain
+    for em in on_domain_emails:
+        local = em.split("@", 1)[0].lower()
+        if local in GENERIC_LOCALS:
             return {"email": em, "confidence": "LOW",
                     "source_path": pages[0][0]}
 
